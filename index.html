@@ -510,6 +510,9 @@ i.vd.u{background:var(--up)} i.vd.d{background:var(--dn)}
             <label>Lot สูงสุด<input type="number" id="rkMaxLot" min="0.01" step="0.01"></label>
             <label>Spread ของโบรกเกอร์ (จุด)<input type="number" id="rkSpread" min="0" step="0.05"></label>
             <label>ค่าคอมมิชชัน ($ ต่อ 1 lot ไป-กลับ)<input type="number" id="rkComm" min="0" step="0.5"></label>
+            <label>ไม่เข้าก่อน/หลังข่าวแรง USD (± นาที, 0 = ปิดกฎ)<input type="number" id="rkNews" min="0" step="5"></label>
+            <label>ยกเลิกออเดอร์ที่ไม่แตะ Entry เกิน (ชม., 0 = ปิดกฎ)<input type="number" id="rkStale" min="0" step="1"></label>
+            <label>เทรดตามทิศ EMA เท่านั้น<select id="rkTrend"><option value="0">ปิด (แค่เตือน)</option><option value="1">เปิด (สวนทิศ = BLOCK)</option></select></label>
           </div>
           <div class="note">1 lot = 100 oz → ราคาขยับ 1 จุด = 100 $ ต่อ 1 lot (ตรงกับตัวคำนวณใน Order planner) · Spread/ค่าคอมเป็นค่าประมาณ ให้แก้ให้ตรงกับโบรกเกอร์ของคุณ ระบบนับเป็นต้นทุนของทุกไม้ · ตัวเลขทั้งหมดเก็บในเครื่องนี้เท่านั้น</div>
           <div id="rkOut"></div>
@@ -1205,8 +1208,8 @@ function bindOrd(){
 /*RK-CORE-START*/
 /* ============ Risk Desk: คำนวณล้วน (ปรับจาก Day Trader skill — MIT, Jake Schincariol) ============ */
 const RK={OZ:100,STEP:0.01,
-  DEF:{cap:1000,maxLoss:10,maxDay:30,maxTrades:3,minRR:1.5,maxLot:1,spread:0.3,comm:0},
-  ZERO_OK:{spread:1,comm:1},MIN_N:50};
+  DEF:{cap:1000,maxLoss:10,maxDay:30,maxTrades:3,minRR:1.5,maxLot:1,spread:0.3,comm:0,news:30,stale:4,needTrend:0},
+  ZERO_OK:{spread:1,comm:1,news:1,stale:1,needTrend:1},MIN_N:50};
 RK.clean=function(o){
   const d=RK.DEF,c={};
   for(const k of Object.keys(d)){const v=+(o&&o[k]),has=o&&o[k]!==''&&o[k]!=null&&isFinite(v);c[k]=has&&(RK.ZERO_OK[k]?v>=0:v>0)?v:d[k]}
@@ -1244,6 +1247,11 @@ RK.check=function(cfg,o,lot,ctx){
   if(loss>cfg.maxLoss+1e-9)blocks.push(`ขาดทุนที่ SL = ${lot} lot × ${RK.r2(risk)} จุด × ${RK.OZ}${cost>0?` + ค่าธรรมเนียม ${cost}`:''} = ${loss} $ เกินขาดทุนสูงสุดต่อไม้ ${cfg.maxLoss} $`);
   if(rr+1e-9<cfg.minRR)blocks.push(`Reward:Risk 1:${rr.toFixed(2)} ต่ำกว่าขั้นต่ำ 1:${cfg.minRR}`);
   else if(rrNet+1e-9<cfg.minRR)warns.push(`หลังหักค่าธรรมเนียม Reward:Risk เหลือ 1:${rrNet.toFixed(2)} (ต่ำกว่าขั้นต่ำ 1:${cfg.minRR})`);
+  // กฎล่วงหน้า 3 ข้อ: ข่าวแรง / ออเดอร์ค้างนาน / ทิศ EMA (ตั้งเป็น 0 = ปิดกฎนั้น)
+  if(cfg.news>0&&ctx.news&&ctx.news.length){const now=ctx.now||Date.now(),ev=ctx.news.find(e=>Math.abs(e.t-now)<=cfg.news*60000);
+    if(ev){const m=Math.round((ev.t-now)/60000);blocks.push(`ใกล้ข่าวแรง USD: ${ev.title} (${m>=0?'อีก '+m+' นาที':'ผ่านมา '+(-m)+' นาที'}) — กฎของคุณไม่เข้าภายใน ±${cfg.news} นาที`)}}
+  if(cfg.stale>0&&ctx.pending&&ctx.ageH>=cfg.stale)warns.push(`ออเดอร์นี้ตั้งมา ${ctx.ageH.toFixed(1)} ชม. แล้วราคายังไม่แตะ Entry — ตามกฎให้ยกเลิก ไม่ไล่ราคา`);
+  if(ctx.trend==='against'){if(cfg.needTrend>0)blocks.push('สวนทิศ EMA (EMA กลางเทียบ EMA ยาว) — คุณตั้งกฎให้เทรดตามทิศเท่านั้น');else warns.push('สวนทิศ EMA กลาง/ยาวของกราฟที่เปิดอยู่')}
   if(day.trades>=cfg.maxTrades)blocks.push(`วันนี้เข้าไปแล้ว ${day.trades} ไม้ (สูงสุด ${cfg.maxTrades} ไม้/วัน)`);
   if(day.riskUsed+loss>cfg.maxDay+1e-9)blocks.push(`ความเสี่ยงวันนี้ ${RK.r2(day.riskUsed)} $ + ไม้นี้ ${loss} $ เกินขาดทุนสูงสุดต่อวัน ${cfg.maxDay} $`);
   if(Math.abs(eff-o.entry)>=0.01)warns.push(`วัดความเสี่ยงจากราคาตลาด ${RK.r2(eff)} (แย่กว่า Entry ที่ตั้ง)`);
@@ -1322,8 +1330,16 @@ RK.stats=function(log){
     const r=rOf(x);sumR+=r;costTot+=x.cost||0;if(x.res==='tp')wins++;
     const k=x.plan||'ไม่ระบุแผน',g=plans[k]||(plans[k]={plan:k,n:0,wins:0,sumR:0,pl:0});
     g.n++;g.sumR+=r;g.pl+=x.pl;if(x.res==='tp')g.wins++});
+  // ไม้ที่เท่าไรของวัน (นับจากทุกไม้ที่บันทึกในวันเดียวกัน) และตามทิศ/สวนทิศ EMA
+  const nth={};const byDay={};log.forEach(x=>{const k=x.day||'?';(byDay[k]=byDay[k]||[]).push(x)});
+  Object.values(byDay).forEach(a=>a.sort((u,v)=>(u.t||0)-(v.t||0)).forEach((x,i)=>{nth[x.id]=i+1}));
+  const grp=(keyOf,order)=>{const m={};c.forEach(x=>{const k=keyOf(x);if(!k)return;const g=m[k]||(m[k]={k,n:0,wins:0,sumR:0,pl:0});const r=rOf(x);g.n++;g.sumR+=r;g.pl+=x.pl;if(x.res==='tp')g.wins++});
+    return order.filter(k=>m[k]).map(k=>{const g=m[k];return{key:k,n:g.n,win:g.wins/g.n,avgR:g.sumR/g.n,pl:RK.r2(g.pl)}})};
+  const NTH=['ไม้ที่ 1','ไม้ที่ 2','ไม้ที่ 3 ขึ้นไป'],TR={with:'ตามทิศ EMA',against:'สวนทิศ EMA'};
+  const byNth=grp(x=>nth[x.id]?NTH[Math.min(nth[x.id],3)-1]:null,NTH);
+  const byTrend=grp(x=>TR[x.trend]||null,[TR.with,TR.against]);
   const n=c.length,p=n?wins/n:0;
-  return{n,wins,win:p,ci:n?1.96*Math.sqrt(p*(1-p)/n):0,pl:RK.r2(eq),avgR:n?sumR/n:0,avgPl:n?RK.r2(eq/n):0,maxDD:RK.r2(dd),cost:RK.r2(costTot),curve,
+  return{byNth,byTrend,n,wins,win:p,ci:n?1.96*Math.sqrt(p*(1-p)/n):0,pl:RK.r2(eq),avgR:n?sumR/n:0,avgPl:n?RK.r2(eq/n):0,maxDD:RK.r2(dd),cost:RK.r2(costTot),curve,
     byPlan:Object.values(plans).map(g=>({plan:g.plan,n:g.n,win:g.wins/g.n,avgR:g.sumR/g.n,pl:RK.r2(g.pl)})).sort((a,b)=>b.n-a.n),
     level:n<RK.MIN_N?'low':n<100?'mid':'ok'}};
 RK.allStats=RK.stats;
@@ -1333,7 +1349,7 @@ let RKC=RK.clean(null);try{RKC=RK.clean(JSON.parse(localStorage.getItem('goldRis
 let RKLOG=[];try{const a=JSON.parse(localStorage.getItem('goldRiskLog')||'[]');if(Array.isArray(a))RKLOG=a}catch(e){}
 const rkSaveLog=()=>{try{localStorage.setItem('goldRiskLog',JSON.stringify(RKLOG.slice(-300)))}catch(e){}};
 const rkSaveCfg=()=>{try{localStorage.setItem('goldRiskCfg',JSON.stringify(RKC))}catch(e){}};
-const RK_FIELDS=[['rkCap','cap'],['rkLoss','maxLoss'],['rkDay','maxDay'],['rkTr','maxTrades'],['rkRR','minRR'],['rkMaxLot','maxLot'],['rkSpread','spread'],['rkComm','comm']];
+const RK_FIELDS=[['rkCap','cap'],['rkLoss','maxLoss'],['rkDay','maxDay'],['rkTr','maxTrades'],['rkRR','minRR'],['rkMaxLot','maxLot'],['rkSpread','spread'],['rkComm','comm'],['rkNews','news'],['rkStale','stale'],['rkTrend','needTrend']];
 const rkEsc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function rkSet(el,h){if(el&&el._h!==h){el.innerHTML=h;el._h=h}} // เขียนทับเฉพาะเมื่อเนื้อหาเปลี่ยน (ราคาวิ่งทุกวินาที ไม่ให้ช่องโน้ตที่กำลังพิมพ์ถูกล้าง)
 const rkEditing=()=>{const a=document.activeElement;return !!(a&&a.classList&&a.classList.contains('rknote'))};
@@ -1342,7 +1358,17 @@ const rkTime=t=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',hour12:
 const rkFill=()=>RK_FIELDS.forEach(([id,k])=>{const e=$('#'+id);if(e)e.value=RKC[k]});
 function rkReset(){RKC=RK.clean(null);rkFill();riskRender()}
 const rkUsd=x=>(x<0?'−':'')+f2(Math.abs(x))+' $';
-function rkCtx(){return{day:RK.dayStats(RKLOG,RK.dayKey()),key:RK.dayKey(),px:S.A?S.A.px:null,atr:S.A?S.A.atrv:1}}
+let RKNEWS=[];
+async function rkLoadNews(){ // ข่าวแรง (High) ของ USD จาก news.json เดียวกับปฏิทินข่าว
+  try{const r=await fetch('news.json?'+Math.floor(Date.now()/600000),{cache:'no-store'});if(!r.ok)return;const j=await r.json();
+    RKNEWS=(j.events||[]).filter(e=>e.country==='USD'&&e.impact==='High').map(e=>({t:Date.parse(e.date),title:String(e.title||'')})).filter(e=>isFinite(e.t));riskRender()}catch(e){}}
+function rkCtx(){return{day:RK.dayStats(RKLOG,RK.dayKey()),key:RK.dayKey(),px:S.A?S.A.px:null,atr:S.A?S.A.atrv:1,news:RKNEWS,now:Date.now()}}
+function rkOrdCtx(o,ctx){ // บริบทเฉพาะออเดอร์: ทิศ EMA ของกราฟที่เปิดอยู่, อายุออเดอร์, ยังไม่แตะ Entry หรือไม่
+  const A=S.A,c={...ctx};
+  if(A&&A.e50&&A.e200){const a=A.e50[A.e50.length-1],b=A.e200[A.e200.length-1];if(a!=null&&b!=null&&a!==b)c.trend=((a>b)===(o.side==='BUY'))?'with':'against'}
+  try{c.pending=ordSim(o)==='pending'}catch(e){c.pending=false}
+  c.ageH=ORD.t0?Math.max(0,(Date.now()/1000-ORD.t0)/3600):0;
+  return c}
 function rkTmSel(L){
   const sel=$('#rkTmOrd');if(!sel)return;
   const want=L.map((o,i)=>`<option value="${i}">${o.side}${o.tag?' '+o.tag:''} @ ${f2(o.entry)}</option>`).join('');
@@ -1354,7 +1380,7 @@ function riskRender(){
   if(!rkEditing()){rkDayRender(ctx);rkStatRender()}
   if(!L.length){rkSet(el,'<div class="note">ยังไม่มีออเดอร์ — ตั้งออเดอร์ด้านบนก่อน (กด "ใช้แผน…" หรือกรอก Entry / SL / TP) ระบบจะคำนวณ Lot และเช็กความเสี่ยงให้ทันที</div>');return}
   rkSet(el,L.map((o,i)=>{
-    const c=RK.check(RKC,o,ORD.lot,ctx),sz=RK.size(RKC,c.eff,o.sl),pass=c.verdict==='PASS';
+    const c=RK.check(RKC,o,ORD.lot,rkOrdCtx(o,ctx)),sz=RK.size(RKC,c.eff,o.sl),pass=c.verdict==='PASS';
     const head=`<span class="badge ${o.side==='BUY'?'b-up':'b-dn'}" style="font-size:11px">${o.side}</span> <b>${o.tag||'Entry'}</b> <span class="mut">@ ${f2(o.entry)}</span>`;
     const szTxt=sz.lot>0?`<b class="up">${sz.lot.toFixed(2)} lot</b><span class="mut" style="font-size:11px;font-weight:400">ขาดทุนที่ SL ≈ ${rkUsd(sz.maxLossAt)}${RK.cpl(RKC)>0?' (รวมค่าธรรมเนียม)':''} · จำกัดโดย: ${sz.decided}</span>`:`<b class="dn">เข้าไม่ได้</b><span class="mut" style="font-size:11px;font-weight:400">${sz.reason||''}</span>`;
     const why=c.blocks.map(b=>`<div class="dn" style="font-size:12px;margin-top:3px">• ${b}</div>`).join('')+c.warns.map(w=>`<div class="warn" style="font-size:12px;margin-top:3px">• ${w}</div>`).join('');
@@ -1385,6 +1411,10 @@ function rkSpark(cv){
   const d=cv.map((c,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(c.eq).toFixed(1)).join('');
   const last=ys[ys.length-1],z=Y(0).toFixed(1);
   return `<svg class="rksp" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="กำไรสะสมตามลำดับไม้ที่ปิด"><line x1="0" x2="${W}" y1="${z}" y2="${z}" stroke="var(--mut)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke"/><path d="${d}" fill="none" stroke="${last>=0?'var(--up)':'var(--dn)'}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`}
+function rkGroup(title,g){
+  if(!g||!g.length)return '';
+  const sg=(v,u)=>(v>=0?'+':'−')+Math.abs(v).toFixed(2)+u,cls=v=>v>=0?'up':'dn';
+  return `<div class="mut" style="font-size:12px;margin-top:10px">${title}</div><div>`+g.map(x=>`<div class="rkrow"><span>${rkEsc(x.key)}</span><span class="mut">${x.n} ไม้ · ชนะ ${Math.round(x.win*100)}% · <b class="${cls(x.avgR)}" style="display:inline;font-size:12px">${sg(x.avgR,'R')}</b> · ${rkUsd(x.pl)}</span>${x.n<20?'<span class="warn">(น้อยเกินสรุป)</span>':''}</div>`).join('')+'</div>'}
 function rkStatRender(){
   const el=$('#rkStatOut');if(!el)return;
   const s=RK.stats(RKLOG);
@@ -1404,19 +1434,21 @@ function rkStatRender(){
     <div>ค่าธรรมเนียมที่จ่ายไป<b>${s.cost>0?f2(s.cost)+' $':'—'}</b></div></div>`+
     (s.curve.length>2?rkSpark(s.curve):'')+
     `<div class="mut" style="font-size:12px;margin-top:10px">แยกตามแผน (เทียบกันว่าแผนไหนใช้ได้จริง)</div><div>${plans}</div>`+
+    rkGroup('ไม้ที่เท่าไรของวัน (ดูว่าไม้หลัง ๆ แย่กว่าไม้แรกหรือไม่)',s.byNth)+
+    rkGroup('ตามทิศ EMA เทียบกับสวนทิศ',s.byTrend)+
     `<div class="mut" style="font-size:12px;margin-top:10px">ไม้ที่ปิดล่าสุด (จดโน้ตทบทวนได้)</div><div>${hist}</div>`+
     `<div class="ctl" style="margin-top:6px"><button data-rk="clear">ล้างสถิติทั้งหมด</button></div>`);
 }
 function rkAct(e){
   const b=e.target.closest('[data-rk]');if(!b||b.disabled)return;
   const a=b.dataset.rk,L=ordList(),ctx=rkCtx();
-  if(a==='lot'){const o=L[+b.dataset.i];if(!o)return;const c=RK.check(RKC,o,ORD.lot,ctx),sz=RK.size(RKC,c.eff,o.sl);
+  if(a==='lot'){const o=L[+b.dataset.i];if(!o)return;const c=RK.check(RKC,o,ORD.lot,rkOrdCtx(o,ctx)),sz=RK.size(RKC,c.eff,o.sl);
     if(sz.lot>0){ORD.lot=sz.lot;saveOrd();const e2=$('#ordLot');if(e2)e2.value=ORD.lot;drawLines();renderOrd()}return}
-  if(a==='log'){const o=L[+b.dataset.i];if(!o)return;const c=RK.check(RKC,o,ORD.lot,ctx);if(c.verdict!=='PASS')return;
+  if(a==='log'){const o=L[+b.dataset.i];if(!o)return;const oc=rkOrdCtx(o,ctx),c=RK.check(RKC,o,ORD.lot,oc);if(c.verdict!=='PASS')return;
     const dup=ctx.day.list.some(x=>x.side===o.side&&x.entry===o.entry&&x.sl===o.sl&&x.tp===o.tp);
     if(dup){const el=$('#rkOut');el.insertAdjacentHTML('afterbegin','<div class="warn" style="font-size:12.5px;margin-top:8px">บันทึกออเดอร์เดียวกันนี้ไปแล้ววันนี้ (กันบันทึกซ้ำ)</div>');el._h=null;return}
     RKLOG.push({id:Date.now(),t:Date.now(),day:ctx.key,side:o.side,tag:o.tag||'',plan:/Wall/.test(o.tag||'')?'Put/Call Wall':(ORD.plan||'กรอกเอง'),lot:ORD.lot,entry:o.entry,sl:o.sl,tp:o.tp,
-      maxLoss:c.loss,riskUsd:RK.r2(c.gross),cost:c.cost,rr:c.rr,plSl:-c.loss,plTp:RK.r2(ORD.lot*c.rew*RK.OZ-c.cost),note:'',res:null,pl:0});
+      trend:oc.trend||null,maxLoss:c.loss,riskUsd:RK.r2(c.gross),cost:c.cost,rr:c.rr,plSl:-c.loss,plTp:RK.r2(ORD.lot*c.rew*RK.OZ-c.cost),note:'',res:null,pl:0});
     rkSaveLog();riskRender();return}
   const id=+b.dataset.id,x=RKLOG.find(r=>r.id===id);
   if(a==='tp'&&x){x.res='tp';x.pl=x.plTp;x.closedAt=Date.now()}
@@ -1461,6 +1493,7 @@ function bindRisk(){
   $('#riskCard').addEventListener('change',e=>{const t=e.target;if(!(t.classList&&t.classList.contains('rknote')))return;
     const x=RKLOG.find(r=>r.id===+t.dataset.id);if(x){x.note=String(t.value).slice(0,140);rkSaveLog()}riskRender()});
   $('#rkTmGo').onclick=rkRunTM;
+  rkLoadNews();setInterval(rkLoadNews,1800000);
   riskRender();
 }
 
